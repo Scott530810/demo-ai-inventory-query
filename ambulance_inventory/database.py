@@ -1,9 +1,11 @@
 """
 資料庫操作模組
 處理 PostgreSQL 連接、查詢執行和結果格式化
+使用連線池提升效能
 """
 
 import psycopg2
+from psycopg2 import pool
 from psycopg2.extras import RealDictCursor
 from typing import List, Dict, Any, Optional
 from decimal import Decimal
@@ -14,17 +16,49 @@ from .utils.logger import get_logger
 
 
 class DatabaseClient:
-    """PostgreSQL 資料庫客戶端"""
+    """PostgreSQL 資料庫客戶端（連線池版本）"""
 
-    def __init__(self, config: DatabaseConfig):
+    def __init__(self, config: DatabaseConfig, min_conn: int = 2, max_conn: int = 10):
         """
         初始化資料庫客戶端
 
         Args:
             config: 資料庫配置
+            min_conn: 最小連線數
+            max_conn: 最大連線數
         """
         self.config = config
         self.logger = get_logger(__name__)
+        self._pool: Optional[pool.ThreadedConnectionPool] = None
+        self._min_conn = min_conn
+        self._max_conn = max_conn
+        self._init_pool()
+
+    def _init_pool(self):
+        """初始化連線池"""
+        try:
+            self._pool = pool.ThreadedConnectionPool(
+                self._min_conn,
+                self._max_conn,
+                **self.config.to_dict()
+            )
+            self.logger.info(f"連線池初始化成功 (min={self._min_conn}, max={self._max_conn})")
+        except Exception as e:
+            self.logger.error(f"連線池初始化失敗: {str(e)}")
+            self._pool = None
+
+    def _get_conn(self):
+        """從連線池取得連線"""
+        if self._pool is None:
+            self._init_pool()
+        if self._pool is None:
+            raise psycopg2.OperationalError("連線池不可用")
+        return self._pool.getconn()
+
+    def _put_conn(self, conn):
+        """歸還連線到連線池"""
+        if self._pool and conn:
+            self._pool.putconn(conn)
 
     def execute_query(
         self,
@@ -48,21 +82,16 @@ class DatabaseClient:
         cursor = None
 
         try:
-            # 建立連接
-            conn = psycopg2.connect(**self.config.to_dict())
+            conn = self._get_conn()
             cursor = conn.cursor(cursor_factory=RealDictCursor)
 
-            # 執行查詢
             if params:
                 cursor.execute(sql, params)
             else:
                 cursor.execute(sql)
 
-            # 獲取結果
             results = cursor.fetchall()
-
             self.logger.info(f"查詢成功，返回 {len(results)} 筆結果")
-
             return [dict(row) for row in results]
 
         except psycopg2.Error as e:
@@ -70,11 +99,9 @@ class DatabaseClient:
             raise
 
         finally:
-            # 清理資源
             if cursor:
                 cursor.close()
-            if conn:
-                conn.close()
+            self._put_conn(conn)
 
     def test_connection(self) -> bool:
         """
@@ -83,17 +110,19 @@ class DatabaseClient:
         Returns:
             連接是否成功
         """
+        conn = None
         try:
-            conn = psycopg2.connect(**self.config.to_dict())
+            conn = self._get_conn()
             cursor = conn.cursor()
             cursor.execute("SELECT 1;")
             cursor.close()
-            conn.close()
             self.logger.info("資料庫連接測試成功")
             return True
         except Exception as e:
             self.logger.error(f"資料庫連接測試失敗: {str(e)}")
             return False
+        finally:
+            self._put_conn(conn)
 
     def get_inventory_count(self) -> int:
         """
@@ -109,12 +138,17 @@ class DatabaseClient:
             self.logger.error(f"獲取庫存總數失敗: {str(e)}")
             return 0
 
+    def close(self):
+        """關閉連線池"""
+        if self._pool:
+            self._pool.closeall()
+            self._pool = None
+            self.logger.info("連線池已關閉")
+
     @staticmethod
     def format_results(results: List[Dict[str, Any]], limit: int = 20) -> List[Dict[str, Any]]:
         """
         格式化查詢結果
-        - 限制結果數量
-        - 轉換 Decimal 類型為 float
 
         Args:
             results: 原始查詢結果
@@ -129,7 +163,6 @@ class DatabaseClient:
         for row in limited_results:
             formatted_row = {}
             for key, value in row.items():
-                # 轉換 Decimal 為 float
                 if isinstance(value, Decimal):
                     formatted_row[key] = float(value)
                 else:

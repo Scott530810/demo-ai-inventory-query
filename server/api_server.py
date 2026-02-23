@@ -9,15 +9,17 @@ FastAPI Server for Remote Ambulance Inventory Queries
     http://SPARK_IP:8000/docs
 """
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 import sys
 import os
 import time
+import json
+import asyncio
 from pathlib import Path
 
 # Add parent directory to path
@@ -29,16 +31,41 @@ from ambulance_inventory.ollama_client import OllamaClient
 from ambulance_inventory.query_engine import QueryEngine
 from ambulance_inventory.utils.logger import get_logger
 
+# Rate limiting
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+
 logger = get_logger(__name__)
+
+# Rate limiter
+limiter = Limiter(key_func=get_remote_address)
+
+# API Key (optional, set via environment variable)
+API_KEY = os.getenv('API_KEY', '')  # Empty = no auth required
+
+
+class AppError(Exception):
+    """統一應用錯誤"""
+    def __init__(self, message: str, status_code: int = 500, detail: str = None):
+        self.message = message
+        self.status_code = status_code
+        self.detail = detail or message
+        super().__init__(self.message)
+
 
 # Initialize FastAPI app
 app = FastAPI(
     title="Ambulance Inventory Query API",
     description="自然語言查詢救護車設備庫存系統 - 遠端 API 版本",
-    version="2.1.0",
+    version="3.0.0",
     docs_url="/docs",
     redoc_url="/redoc"
 )
+
+# Add rate limiter
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # CORS configuration for remote access from Windows 11
 app.add_middleware(
@@ -48,6 +75,53 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# API Key authentication middleware
+@app.middleware("http")
+async def api_key_middleware(request: Request, call_next):
+    """Optional API key authentication"""
+    if not API_KEY:
+        return await call_next(request)
+
+    # Skip auth for health check, docs, static files, and web UI
+    skip_paths = ['/health', '/docs', '/redoc', '/openapi.json', '/web', '/static', '/']
+    if any(request.url.path == p or request.url.path.startswith('/static') for p in skip_paths):
+        return await call_next(request)
+
+    # Check API key in header or query param
+    api_key = request.headers.get('X-API-Key') or request.query_params.get('api_key')
+    if api_key != API_KEY:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=401, content={"error": "Invalid or missing API key"})
+
+    return await call_next(request)
+
+
+# In-memory query history (last 100 queries)
+query_history: List[Dict[str, Any]] = []
+MAX_HISTORY = 100
+
+
+@app.exception_handler(AppError)
+async def app_error_handler(request: Request, exc: AppError):
+    return QueryResponse(
+        question="",
+        sql="",
+        answer="",
+        success=False,
+        error=exc.detail
+    ).model_dump()
+
+
+@app.exception_handler(Exception)
+async def general_exception_handler(request: Request, exc: Exception):
+    logger.error(f"Unhandled error: {type(exc).__name__}: {exc}")
+    from fastapi.responses import JSONResponse
+    return JSONResponse(
+        status_code=500,
+        content={"success": False, "error": f"Internal server error: {type(exc).__name__}"}
+    )
+
 
 # Static files for web UI
 web_dir = Path(__file__).parent.parent / "web"
@@ -220,7 +294,7 @@ async def health_check():
             database=db_ok,
             ollama=ollama_ok,
             model=model_name,
-            version="2.1.0"
+            version="3.0.0"
         )
     except Exception as e:
         logger.error(f"Health check failed: {e}")
@@ -228,7 +302,8 @@ async def health_check():
 
 
 @app.post("/query", response_model=QueryResponse, tags=["Query"])
-async def query(request: QueryRequest):
+@limiter.limit("30/minute")
+async def query(request: QueryRequest, req: Request):
     """
     執行自然語言查詢
 
@@ -314,6 +389,18 @@ async def query(request: QueryRequest):
         elapsed = round(time.time() - start_time, 2)
         logger.info(f"✅ Query successful, {len(raw_results) if raw_results else 0} results, {elapsed}s")
 
+        # Save to query history
+        query_history.insert(0, {
+            "question": request.question,
+            "sql": sql,
+            "result_count": len(raw_results) if raw_results else 0,
+            "model": actual_model_used,
+            "elapsed_time": elapsed,
+            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")
+        })
+        if len(query_history) > MAX_HISTORY:
+            query_history.pop()
+
         return QueryResponse(
             question=request.question,
             sql=sql,
@@ -354,6 +441,102 @@ async def query(request: QueryRequest):
         )
 
 
+@app.post("/query/stream", tags=["Query"])
+@limiter.limit("30/minute")
+async def query_stream(request: QueryRequest, req: Request):
+    """
+    SSE 串流版查詢端點
+
+    即時推送各階段結果（SQL 生成、查詢執行、LLM 回答）
+    """
+    if not query_engine:
+        raise HTTPException(status_code=503, detail="Query engine not initialized")
+
+    async def event_generator():
+        start_time = time.time()
+
+        def send_event(event_type: str, data: dict):
+            return f"event: {event_type}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+        # Determine model
+        default_model = ollama_client.config.model if ollama_client else "unknown"
+        actual_model = default_model
+        if request.model and ollama_client:
+            available = ollama_client.get_available_models()
+            if request.model in available:
+                actual_model = request.model
+
+        yield send_event("status", {"stage": "sql_generation", "model": actual_model})
+
+        # Step 1: Generate SQL
+        t0 = time.time()
+        sql = query_engine.generate_sql(request.question, model=actual_model)
+        sql_time = round(time.time() - t0, 2)
+
+        if not sql:
+            yield send_event("error", {"message": "SQL 生成失敗", "elapsed": round(time.time() - start_time, 2)})
+            yield send_event("done", {})
+            return
+
+        yield send_event("sql", {"sql": sql, "timing": sql_time})
+
+        # Step 2: Execute query
+        yield send_event("status", {"stage": "query_execution"})
+        t0 = time.time()
+        try:
+            results = query_engine.execute_query(sql)
+        except Exception as e:
+            yield send_event("error", {"message": f"SQL 執行錯誤: {str(e)}"})
+            yield send_event("done", {})
+            return
+        query_time = round(time.time() - t0, 2)
+
+        if results is None:
+            yield send_event("error", {"message": "查詢執行失敗"})
+            yield send_event("done", {})
+            return
+
+        # Step 3: Format results
+        t0 = time.time()
+        formatted = query_engine.db_client.format_results(results, limit=50)
+        html_table = QueryEngine.format_results_html_table(formatted)
+        format_time = round(time.time() - t0, 2)
+
+        yield send_event("results", {
+            "count": len(results),
+            "html_table": html_table,
+            "results": formatted,
+            "timing": {"query_execution": query_time, "formatting": format_time}
+        })
+
+        # Step 4: LLM answer (optional)
+        if request.use_llm_answer and results:
+            yield send_event("status", {"stage": "llm_response"})
+            t0 = time.time()
+            llm_answer = query_engine.generate_response(request.question, results, model=actual_model)
+            llm_time = round(time.time() - t0, 2)
+
+            yield send_event("answer", {"answer": llm_answer or "", "timing": llm_time})
+
+        total = round(time.time() - start_time, 2)
+        yield send_event("done", {
+            "total_time": total,
+            "model_used": actual_model,
+            "timing": {
+                "sql_generation": sql_time,
+                "query_execution": query_time,
+                "formatting": format_time,
+                "total": total
+            }
+        })
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )
+
+
 @app.get("/tables", response_model=List[TableInfo], tags=["Database"])
 async def get_tables():
     """
@@ -387,10 +570,10 @@ async def get_tables():
         tables_dict = defaultdict(list)
 
         for row in rows:
-            tables_dict[row[0]].append({
-                "column_name": row[1],
-                "data_type": row[2],
-                "nullable": row[3]
+            tables_dict[row['table_name']].append({
+                "column_name": row['column_name'],
+                "data_type": row['data_type'],
+                "nullable": row['is_nullable']
             })
 
         # Convert to TableInfo list
@@ -427,6 +610,30 @@ async def get_demo_queries():
         "demo_queries": demo_queries,
         "usage": "使用 POST /query 端點執行這些查詢"
     }
+
+
+@app.get("/api/history", tags=["Query"])
+async def get_query_history(limit: int = Query(20, ge=1, le=100)):
+    """
+    取得查詢歷史
+
+    Args:
+        limit: 返回數量上限
+
+    Returns:
+        最近的查詢歷史
+    """
+    return {
+        "history": query_history[:limit],
+        "total": len(query_history)
+    }
+
+
+@app.delete("/api/history", tags=["Query"])
+async def clear_query_history():
+    """清除查詢歷史"""
+    query_history.clear()
+    return {"success": True, "message": "History cleared"}
 
 
 @app.get("/api/models", response_model=ModelsResponse, tags=["Models"])
@@ -479,14 +686,12 @@ async def select_model(request: ModelSelectRequest):
                 detail=f"Model '{request.model}' not found. Available: {available_models}"
             )
 
-        # Update model in config
+        # Thread-safe: only update the default model config
+        # Individual requests can still override via request.model parameter
         old_model = ollama_client.config.model
         ollama_client.config.model = request.model
 
-        # Recreate query engine with new model
-        query_engine = QueryEngine(db_client, ollama_client)
-
-        logger.info(f"🔄 Model switched from {old_model} to {request.model}")
+        logger.info(f"🔄 Default model switched from {old_model} to {request.model}")
 
         return {
             "success": True,

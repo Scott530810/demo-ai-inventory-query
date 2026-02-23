@@ -22,9 +22,9 @@ class DatabaseConfig:
         """從環境變數載入配置"""
         return cls(
             host=os.getenv('DB_HOST', 'localhost'),
-            database=os.getenv('DB_NAME', 'ambulance_inventory'),
-            user=os.getenv('DB_USER', 'postgres'),
-            password=os.getenv('DB_PASSWORD', 'demo123'),
+            database=os.getenv('DB_NAME', 'ambulance_db'),
+            user=os.getenv('DB_USER', 'ambulance'),
+            password=os.getenv('DB_PASSWORD', 'change_me_in_production'),
             port=int(os.getenv('DB_PORT', '5432'))
         )
 

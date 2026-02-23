@@ -591,6 +591,106 @@
             margin-top: 20px;
             font-size: 14px;
         }
+
+        /* Loading skeleton */
+        .skeleton {
+            background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
+            background-size: 200% 100%;
+            animation: skeleton-loading 1.5s infinite;
+            border-radius: 4px;
+        }
+        @keyframes skeleton-loading {
+            0% { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+        }
+        .skeleton-line { height: 16px; margin-bottom: 10px; }
+        .skeleton-line:last-child { width: 60%; }
+        .skeleton-block { height: 80px; margin-bottom: 15px; }
+
+        /* Query history */
+        .history-section {
+            padding: 15px 25px;
+            background: #fefce8;
+            border-top: 1px solid #eee;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+        .history-section h3 {
+            color: #854d0e;
+            font-size: 0.9em;
+            margin-bottom: 10px;
+        }
+        .history-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 6px 10px;
+            margin-bottom: 4px;
+            background: white;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 13px;
+            transition: background 0.2s;
+        }
+        .history-item:hover { background: #fef9c3; }
+        .history-time { color: #9ca3af; font-size: 11px; white-space: nowrap; margin-left: 10px; }
+        .history-clear {
+            background: none; border: none; color: #dc2626; cursor: pointer;
+            font-size: 12px; padding: 2px 8px;
+        }
+        .history-clear:hover { text-decoration: underline; }
+
+        /* Export buttons */
+        .export-bar {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+        }
+        .export-btn {
+            padding: 6px 14px;
+            background: #f1f5f9;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            font-size: 12px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .export-btn:hover { background: #e2e8f0; }
+
+        /* Keyboard shortcut hint */
+        .shortcut-hint {
+            color: rgba(255,255,255,0.5);
+            font-size: 12px;
+            margin-top: 8px;
+        }
+        kbd {
+            background: rgba(255,255,255,0.2);
+            border-radius: 3px;
+            padding: 1px 5px;
+            font-size: 11px;
+        }
+
+        /* Stream progress */
+        .stream-progress {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            margin-bottom: 12px;
+        }
+        .stream-step {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-size: 12px;
+            background: #f1f5f9;
+            color: #64748b;
+            transition: all 0.3s;
+        }
+        .stream-step.active { background: #dbeafe; color: #2563eb; }
+        .stream-step.done { background: #dcfce7; color: #16a34a; }
+        .stream-step.error { background: #fef2f2; color: #dc2626; }
     </style>
 </head>
 <body>
@@ -675,6 +775,14 @@
                 </div>
             </div>
 
+            <div class="history-section" id="historySection" style="display:none;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <h3>📜 查詢歷史</h3>
+                    <button class="history-clear" onclick="clearHistory()">清除全部</button>
+                </div>
+                <div id="historyList"></div>
+            </div>
+
             <div class="config-section">
                 <div class="config-row">
                     <label>快速切換:</label>
@@ -693,7 +801,12 @@
         </div>
 
         <footer>
-            版本 2.4.0 | AGC AI 庫存查詢系統 | 支援 LLM/快速雙模式
+            版本 3.0.0 | AGC AI 庫存查詢系統 | 支援 SSE 串流 / LLM 雙模式 / 匯出
+            <div class="shortcut-hint">
+                <kbd>Ctrl</kbd>+<kbd>Enter</kbd> 送出查詢 &nbsp;|&nbsp;
+                <kbd>Ctrl</kbd>+<kbd>K</kbd> 清除輸入 &nbsp;|&nbsp;
+                <kbd>Ctrl</kbd>+<kbd>H</kbd> 切換歷史
+            </div>
         </footer>
     </div>
 
@@ -710,6 +823,7 @@
             document.getElementById('serverPort').value = config.port;
             updateServerButtons();
             checkHealth();
+            renderHistory();
         });
 
         function getBaseUrl() {
@@ -785,86 +899,8 @@
         }
 
         async function sendQuery() {
-            const input = document.getElementById('queryInput');
-            const resultDiv = document.getElementById('result');
-            const tabsDiv = document.getElementById('resultTabs');
-            const sendBtn = document.getElementById('sendBtn');
-            const useLlm = document.getElementById('useLlmToggle').checked;
-            const question = input.value.trim();
-
-            if (!question) {
-                alert('請輸入問題');
-                return;
-            }
-
-            // Show loading
-            sendBtn.disabled = true;
-            tabsDiv.style.display = 'none';
-            resultDiv.innerHTML = `
-                <div class="loading">
-                    <div class="spinner"></div>
-                    <p>正在查詢中，請稍候...<br>
-                    <small style="color: #9ca3af;">${useLlm ? '(LLM 模式，需較長時間)' : '(快速模式)'}</small>
-                    </p>
-                </div>
-            `;
-
-            try {
-                const response = await fetch(`${getBaseUrl()}/query`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json; charset=utf-8',
-                        'Accept': 'application/json'
-                    },
-                    body: JSON.stringify({
-                        question: question,
-                        model: currentModel || null,
-                        use_llm_answer: useLlm
-                    })
-                });
-
-                const data = await response.json();
-
-                // Sync model state with server response
-                if (data.model_used) {
-                    const modelNameEl = document.getElementById('modelName');
-                    if (currentModel !== data.model_used) {
-                        console.log(`Model sync: UI showed "${currentModel}", server used "${data.model_used}"`);
-                        currentModel = data.model_used;
-                        modelNameEl.textContent = data.model_used;
-                    }
-                }
-
-                // Sync LLM mode state with server response
-                if (data.use_llm_answer !== undefined && data.use_llm_answer !== useLlm) {
-                    console.log(`LLM mode sync: UI showed "${useLlm}", server used "${data.use_llm_answer}"`);
-                    document.getElementById('useLlmToggle').checked = data.use_llm_answer;
-                    updateModeLabel();
-                }
-
-                // Store result for tab switching
-                lastQueryResult = data;
-
-                // Render with appropriate default tab
-                if (data.success) {
-                    const defaultTab = (useLlm && data.answer) ? 'llm' : 'table';
-                    renderResult(data, defaultTab);
-                } else {
-                    renderResult(data);
-                }
-            } catch (error) {
-                tabsDiv.style.display = 'none';
-                resultDiv.innerHTML = `
-                    <div class="error-box">
-                        <strong>❌ 連線錯誤</strong><br><br>
-                        無法連接到伺服器 (${config.host}:${config.port})<br>
-                        請檢查伺服器是否運行中。<br><br>
-                        錯誤訊息: ${escapeHtml(error.message)}
-                    </div>
-                `;
-            } finally {
-                sendBtn.disabled = false;
-            }
+            // Use SSE streaming by default
+            return sendQueryStream();
         }
 
         function escapeHtml(text) {
@@ -973,6 +1009,10 @@
                 </div>
                 <div class="result-count">共 ${data.result_count || 0} 筆結果${modelInfo}${modeInfo}</div>
                 ${timingDetail}
+                <div class="export-bar">
+                    <button class="export-btn" onclick="exportCSV()">📥 匯出 CSV</button>
+                    <button class="export-btn" onclick="exportJSON()">📥 匯出 JSON</button>
+                </div>
             `;
 
             if (activeTab === 'llm') {
@@ -1131,6 +1171,262 @@
                     </div>
                 `;
             }).join('');
+        }
+
+        // ========== Query History ==========
+        const MAX_HISTORY = 20;
+
+        function getHistory() {
+            try { return JSON.parse(localStorage.getItem('query_history') || '[]'); }
+            catch { return []; }
+        }
+
+        function saveToHistory(question) {
+            let history = getHistory();
+            // Deduplicate
+            history = history.filter(h => h.question !== question);
+            history.unshift({ question, time: new Date().toLocaleString('zh-TW') });
+            if (history.length > MAX_HISTORY) history = history.slice(0, MAX_HISTORY);
+            localStorage.setItem('query_history', JSON.stringify(history));
+            renderHistory();
+        }
+
+        function renderHistory() {
+            const history = getHistory();
+            const section = document.getElementById('historySection');
+            const list = document.getElementById('historyList');
+            if (history.length === 0) { section.style.display = 'none'; return; }
+            section.style.display = 'block';
+            list.innerHTML = history.map(h => `
+                <div class="history-item" onclick="runDemo('${escapeHtml(h.question).replace(/'/g, "\\'")}')">
+                    <span>${escapeHtml(h.question)}</span>
+                    <span class="history-time">${h.time}</span>
+                </div>
+            `).join('');
+        }
+
+        function clearHistory() {
+            localStorage.removeItem('query_history');
+            renderHistory();
+        }
+
+        // ========== Export Functions ==========
+        function exportCSV() {
+            if (!lastQueryResult || !lastQueryResult.results || lastQueryResult.results.length === 0) {
+                alert('沒有資料可匯出'); return;
+            }
+            const results = lastQueryResult.results;
+            const headers = Object.keys(results[0]);
+            const csvContent = [
+                headers.join(','),
+                ...results.map(row => headers.map(h => {
+                    let val = String(row[h] ?? '');
+                    if (val.includes(',') || val.includes('"') || val.includes('\n'))
+                        val = '"' + val.replace(/"/g, '""') + '"';
+                    return val;
+                }).join(','))
+            ].join('\n');
+
+            const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = `query_result_${new Date().toISOString().slice(0,10)}.csv`;
+            link.click();
+        }
+
+        function exportJSON() {
+            if (!lastQueryResult || !lastQueryResult.results || lastQueryResult.results.length === 0) {
+                alert('沒有資料可匯出'); return;
+            }
+            const blob = new Blob([JSON.stringify(lastQueryResult.results, null, 2)], { type: 'application/json' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = `query_result_${new Date().toISOString().slice(0,10)}.json`;
+            link.click();
+        }
+
+        // ========== Keyboard Shortcuts ==========
+        document.addEventListener('keydown', (e) => {
+            // Ctrl+Enter: send query
+            if (e.ctrlKey && e.key === 'Enter') {
+                e.preventDefault(); sendQuery();
+            }
+            // Ctrl+K: clear input
+            if (e.ctrlKey && e.key === 'k') {
+                e.preventDefault();
+                document.getElementById('queryInput').value = '';
+                document.getElementById('queryInput').focus();
+            }
+            // Ctrl+H: toggle history
+            if (e.ctrlKey && e.key === 'h') {
+                e.preventDefault();
+                const section = document.getElementById('historySection');
+                section.style.display = section.style.display === 'none' ? 'block' : 'none';
+            }
+        });
+
+        // ========== SSE Streaming Query ==========
+        async function sendQueryStream() {
+            const input = document.getElementById('queryInput');
+            const resultDiv = document.getElementById('result');
+            const tabsDiv = document.getElementById('resultTabs');
+            const sendBtn = document.getElementById('sendBtn');
+            const useLlm = document.getElementById('useLlmToggle').checked;
+            const question = input.value.trim();
+
+            if (!question) { alert('請輸入問題'); return; }
+
+            sendBtn.disabled = true;
+            tabsDiv.style.display = 'none';
+            saveToHistory(question);
+
+            // Show streaming progress
+            resultDiv.innerHTML = `
+                <div class="stream-progress" id="streamProgress">
+                    <div class="stream-step active" id="step-sql">🤖 SQL生成</div>
+                    <div class="stream-step" id="step-query">🔍 查詢</div>
+                    <div class="stream-step" id="step-llm">💬 回答</div>
+                </div>
+                <div id="streamContent">
+                    <div class="skeleton skeleton-block"></div>
+                    <div class="skeleton skeleton-line"></div>
+                    <div class="skeleton skeleton-line"></div>
+                </div>
+            `;
+
+            let streamResult = { sql: '', results: null, html_table: '', answer: '', count: 0, timing: {}, model: '' };
+
+            try {
+                const response = await fetch(`${getBaseUrl()}/query/stream`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+                    body: JSON.stringify({ question, model: currentModel || null, use_llm_answer: useLlm })
+                });
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    buffer += decoder.decode(value, { stream: true });
+                    const lines = buffer.split('\n');
+                    buffer = lines.pop();
+
+                    let eventType = '';
+                    for (const line of lines) {
+                        if (line.startsWith('event: ')) {
+                            eventType = line.slice(7);
+                        } else if (line.startsWith('data: ') && eventType) {
+                            try {
+                                const data = JSON.parse(line.slice(6));
+                                handleStreamEvent(eventType, data, streamResult);
+                            } catch (e) { console.error('SSE parse error', e); }
+                            eventType = '';
+                        }
+                    }
+                }
+            } catch (error) {
+                resultDiv.innerHTML = `<div class="error-box"><strong>❌ 串流連線失敗</strong><br><br>${escapeHtml(error.message)}<br><br>嘗試使用一般查詢...</div>`;
+                sendBtn.disabled = false;
+                // Fallback to non-streaming
+                await sendQueryFallback(question, useLlm);
+                return;
+            }
+
+            sendBtn.disabled = false;
+
+            // Store final result for tab switching
+            lastQueryResult = {
+                success: true,
+                question,
+                sql: streamResult.sql,
+                answer: streamResult.answer,
+                answer_html: streamResult.html_table,
+                results: streamResult.results,
+                result_count: streamResult.count,
+                model_used: streamResult.model,
+                use_llm_answer: useLlm,
+                timing: streamResult.timing
+            };
+
+            // Render final
+            const defaultTab = (useLlm && streamResult.answer) ? 'llm' : 'table';
+            renderResult(lastQueryResult, defaultTab);
+        }
+
+        function handleStreamEvent(type, data, result) {
+            const content = document.getElementById('streamContent');
+
+            switch(type) {
+                case 'status':
+                    // Update progress steps
+                    document.querySelectorAll('.stream-step').forEach(s => {
+                        if (s.classList.contains('active')) { s.classList.remove('active'); s.classList.add('done'); }
+                    });
+                    const stepEl = document.getElementById('step-' + (data.stage === 'sql_generation' ? 'sql' : data.stage === 'query_execution' ? 'query' : 'llm'));
+                    if (stepEl) stepEl.classList.add('active');
+                    if (data.model) result.model = data.model;
+                    break;
+
+                case 'sql':
+                    result.sql = data.sql;
+                    result.timing.sql_generation = data.timing;
+                    content.innerHTML = `<div class="sql-box"><div style="font-weight:bold;margin-bottom:8px;">📊 SQL 查詢:</div><div>${escapeHtml(data.sql)}</div></div><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line"></div>`;
+                    break;
+
+                case 'results':
+                    result.results = data.results;
+                    result.html_table = data.html_table;
+                    result.count = data.count;
+                    Object.assign(result.timing, data.timing);
+                    content.innerHTML = `<div class="sql-box"><div style="font-weight:bold;margin-bottom:8px;">📊 SQL 查詢:</div><div>${escapeHtml(result.sql)}</div></div><div class="result-count">共 ${data.count} 筆結果</div><div class="html-table-container">${data.html_table}</div><div style="margin-top:15px;"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line" style="width:80%"></div></div>`;
+                    break;
+
+                case 'answer':
+                    result.answer = data.answer;
+                    if (data.timing) result.timing.llm_response = data.timing;
+                    break;
+
+                case 'error':
+                    content.innerHTML = `<div class="error-box"><strong>❌ ${escapeHtml(data.message)}</strong></div>`;
+                    document.querySelectorAll('.stream-step.active').forEach(s => { s.classList.remove('active'); s.classList.add('error'); });
+                    break;
+
+                case 'done':
+                    if (data.timing) result.timing = { ...result.timing, ...data.timing };
+                    if (data.model_used) result.model = data.model_used;
+                    document.querySelectorAll('.stream-step.active').forEach(s => { s.classList.remove('active'); s.classList.add('done'); });
+                    break;
+            }
+        }
+
+        // Keep old sendQuery as fallback
+        async function sendQueryFallback(question, useLlm) {
+            const resultDiv = document.getElementById('result');
+            const tabsDiv = document.getElementById('resultTabs');
+            const sendBtn = document.getElementById('sendBtn');
+
+            sendBtn.disabled = true;
+            try {
+                const response = await fetch(`${getBaseUrl()}/query`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Accept': 'application/json' },
+                    body: JSON.stringify({ question, model: currentModel || null, use_llm_answer: useLlm })
+                });
+                const data = await response.json();
+                lastQueryResult = data;
+                if (data.model_used) { currentModel = data.model_used; document.getElementById('modelName').textContent = data.model_used; }
+                const defaultTab = (useLlm && data.answer) ? 'llm' : 'table';
+                renderResult(data, defaultTab);
+            } catch (error) {
+                tabsDiv.style.display = 'none';
+                resultDiv.innerHTML = `<div class="error-box"><strong>❌ 連線錯誤</strong><br><br>${escapeHtml(error.message)}</div>`;
+            } finally {
+                sendBtn.disabled = false;
+            }
         }
 
         async function selectModel(modelName) {

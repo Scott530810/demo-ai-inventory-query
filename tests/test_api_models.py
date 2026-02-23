@@ -33,6 +33,8 @@ class QueryRequest(BaseModel):
 
 class QueryResponse(BaseModel):
     """查詢回應模型"""
+    model_config = {"protected_namespaces": ()}
+
     question: str
     sql: str
     answer: str

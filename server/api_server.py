@@ -173,6 +173,8 @@ class TimingInfo(BaseModel):
 
 class QueryResponse(BaseModel):
     """查詢回應"""
+    model_config = {"protected_namespaces": ()}
+
     question: str = Field(..., description="原始問題")
     sql: str = Field(..., description="生成的 SQL 查詢")
     answer: str = Field(..., description="AI 回答（LLM 生成）")

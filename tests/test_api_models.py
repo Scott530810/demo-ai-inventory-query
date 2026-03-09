@@ -76,13 +76,13 @@ class TestQueryRequest:
         """測試帶模型的請求"""
         request = QueryRequest(
             question="列出所有庫存",
-            model="qwen3:8b",
+            model="qwen3.5:8b",
             use_llm_answer=False,
             rag_mode="hybrid",
             rag_top_k=5
         )
         assert request.question == "列出所有庫存"
-        assert request.model == "qwen3:8b"
+        assert request.model == "qwen3.5:8b"
         assert request.use_llm_answer is False
         assert request.rag_mode == "hybrid"
         assert request.rag_top_k == 5
@@ -123,13 +123,13 @@ class TestQueryResponse:
             result_count=1,
             rag_context=[{"content": "spec"}],
             rag_mode="hybrid",
-            model_used="qwen3:8b",
+            model_used="qwen3.5:8b",
             use_llm_answer=True,
             success=True,
             error=None
         )
         assert response.success is True
-        assert response.model_used == "qwen3:8b"
+        assert response.model_used == "qwen3.5:8b"
         assert response.use_llm_answer is True
         assert response.result_count == 1
         assert response.rag_mode == "hybrid"
@@ -154,7 +154,7 @@ class TestQueryResponse:
             answer="",
             answer_formatted="| id | name |",
             result_count=5,
-            model_used="qwen3:8b",
+            model_used="qwen3.5:8b",
             use_llm_answer=False,
             success=True
         )
@@ -220,12 +220,12 @@ class TestModelsResponse:
     def test_models_response(self):
         """測試模型列表回應"""
         response = ModelsResponse(
-            models=["qwen3:8b", "qwen3:70b", "llama3:8b"],
-            current="qwen3:8b"
+            models=["qwen3.5:8b", "qwen3.5:122b", "llama3:8b"],
+            current="qwen3.5:8b"
         )
         assert len(response.models) == 3
-        assert response.current == "qwen3:8b"
-        assert "qwen3:70b" in response.models
+        assert response.current == "qwen3.5:8b"
+        assert "qwen3.5:122b" in response.models
 
     def test_empty_models_list(self):
         """測試空模型列表"""
@@ -241,8 +241,8 @@ class TestModelSelectRequest:
 
     def test_model_select_request(self):
         """測試模型選擇請求"""
-        request = ModelSelectRequest(model="qwen3:70b")
-        assert request.model == "qwen3:70b"
+        request = ModelSelectRequest(model="qwen3.5:122b")
+        assert request.model == "qwen3.5:122b"
 
 
 if __name__ == "__main__":

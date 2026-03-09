@@ -10,7 +10,7 @@
 |------|------|
 | 前端 | HTML/CSS/JavaScript (原生) |
 | 後端 | FastAPI (Python 3.11) |
-| LLM | Ollama (llama3:70b / qwen3 等) |
+| LLM | Ollama (llama3:70b / qwen3.5 等) |
 | 資料庫 | PostgreSQL 15 |
 | 容器化 | Docker + Docker Compose |
 

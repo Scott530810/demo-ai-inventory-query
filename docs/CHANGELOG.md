@@ -21,7 +21,7 @@
 ### 改進
 
 #### 效能調整
-- 預設模型改為 `qwen3-next:80b-a3b-instruct-q4_K_M`（載入後推理最快）
+- 預設模型改為 `qwen3.5:122b`（載入後推理最快）
 - Ollama 超時時間增至 180 秒（應對大模型載入）
 - 建議設定 `OLLAMA_MAX_LOADED_MODELS=3` 保持多模型常駐
 

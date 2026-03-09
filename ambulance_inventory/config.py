@@ -101,7 +101,10 @@ DATABASE_SCHEMA = """
 - supplier (VARCHAR): 供應商
 - last_updated (TIMESTAMP): 最後更新時間
 
-常見分類:
+分類（必須使用以下精確值，不可加空格或修改）:
+'AED除顫器', '擔架設備', '氧氣設備', '監視器', '抽吸設備', '呼吸設備', '固定器材', '急救包', '車內設備', '防護用品', '通訊設備'
+
+常見品牌:
 - AED除顫器: Philips, ZOLL, Mindray 等品牌
 - 擔架設備: Ferno, Spencer 等品牌
 - 氧氣設備: Luxfer, Precision Medical 等
@@ -125,6 +128,7 @@ SQL_GENERATION_PROMPT = f"""你是 PostgreSQL 專家。根據使用者問題產�
    - 表: inventory
    - 欄位: product_id, product_name, category, brand, model, specifications, stock_quantity, unit_price, supplier, last_updated
 5. 模糊比對請用 ILIKE '%關鍵字%'.
+5a. 分類比對也必須用 ILIKE，例如 category ILIKE '%AED除顫器%'，絕對不要用 = 精確比對分類。
 6. 若問題涉及庫存，預設加上 stock_quantity > 0.
 7. 若問題涉及價格:
    - 「最便宜/最低/較低」使用 ORDER BY unit_price ASC

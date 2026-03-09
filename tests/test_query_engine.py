@@ -55,12 +55,12 @@ class TestQueryEngineModelParameter:
         self.mock_ollama_client.generate = Mock(return_value="SELECT * FROM inventory")
 
         engine = QueryEngine(self.mock_db_client, self.mock_ollama_client)
-        engine.generate_sql("列出庫存", model="qwen3.5:8b")
+        engine.generate_sql("列出庫存", model="qwen3.5:9b")
 
         # Verify generate was called with the model parameter
         self.mock_ollama_client.generate.assert_called_once()
         call_kwargs = self.mock_ollama_client.generate.call_args[1]
-        assert call_kwargs.get('model') == "qwen3.5:8b"
+        assert call_kwargs.get('model') == "qwen3.5:9b"
 
     def test_generate_sql_uses_default_model_when_none(self):
         """測試未指定模型時使用預設模型"""
@@ -116,7 +116,7 @@ class TestQueryEngineModelParameter:
         sql, llm_answer, formatted, html, results, timing = engine.query_with_mode(
             "列出庫存",
             use_llm_answer=False,
-            model="qwen3.5:8b"
+            model="qwen3.5:9b"
         )
 
         # Only one call for SQL generation (no LLM response generation)

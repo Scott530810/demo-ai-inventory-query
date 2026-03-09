@@ -46,8 +46,7 @@ docker compose up -d
 ```powershell
 # 1. 確保 Ollama 運行並下載模型
 ollama pull qwen3.5:35b
-ollama pull qwen3.5:8b
-ollama pull qwen3.5:4b
+ollama pull qwen3.5:9b
 
 # 2. 啟動 Docker 服務
 cd server
@@ -68,7 +67,7 @@ sudo systemctl edit ollama
 # 2. 下載推薦模型
 ollama pull qwen3.5:122b
 ollama pull qwen3.5:35b
-ollama pull qwen3.5:8b
+ollama pull qwen3.5:9b
 
 # 3. 部署應用
 cd ~/demo-ai-inventory-query/server
@@ -88,9 +87,9 @@ Web UI 顯示推薦模型，並標註效能特性：
 
 | 模型 | 標籤 | 推理時間* | 說明 |
 |------|------|----------|------|
-| qwen3.5:122b | ⭐ 最準確 | ~3.6s | 預設模型，準確度最高 |
-| qwen3.5:35b | ⚡ 平衡 | ~31s | 中等速度與準確度 |
-| qwen3.5:8b | 🚀 極速 | ~21s | 快速回應，適合簡單查詢 |
+| qwen3.5:122b | ⭐ 最準確 | ~8s | 預設模型，準確度最高（需關閉思考） |
+| qwen3.5:35b | ⚡ 平衡 | ~4s | 中等速度與準確度（推薦日常使用） |
+| qwen3.5:9b | 🚀 極速 | ~1s | 快速回應，適合簡單查詢 |
 
 *模型已載入記憶體時的推理時間
 
@@ -107,7 +106,7 @@ curl http://localhost:8000/api/models
 # 查詢（指定模型）
 curl http://localhost:8000/query \
      -H "Content-Type: application/json" \
-     -d '{"question": "列出所有品牌", "model": "qwen3.5:8b"}'
+     -d '{"question": "列出所有品牌", "model": "qwen3.5:9b"}'
 ```
 
 ---
